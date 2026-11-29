@@ -1,0 +1,34 @@
+services:
+  webui:
+    image: ghcr.io/open-webui/open-webui:main
+    ports: ['127.0.0.1:3000:8080']
+    environment:
+      OPENAI_API_BASE_URL: http://gateway:4000/v1
+      OPENAI_API_KEY: ${LITELLM_MASTER_KEY:?set key}
+      ENABLE_OLLAMA_API: 'false'
+    volumes: [webui:/app/backend/data]
+  gateway:
+    image: ghcr.io/berriai/litellm:main-stable
+    ports: ['127.0.0.1:4000:4000']
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set key}
+      BACKEND_URL: ${BACKEND_URL:-http://llama:8080/v1}
+    volumes: ['./config/litellm.yaml:/app/config.yaml:ro']
+    command: ['--config','/app/config.yaml','--port','4000']
+  llama:
+    profiles: [llama]
+    image: ghcr.io/ggml-org/llama.cpp:server
+    command: ['-m','/models/${GGUF_FILE:-model.gguf}','--host','0.0.0.0','--port','8080','-ngl','0','-t','${CPU_THREADS:-8}','-c','${CONTEXT_SIZE:-4096}','--alias','local-model']
+    volumes: ['./models:/models:ro']
+  vllm:
+    profiles: [vllm]
+    image: ${VLLM_CPU_IMAGE:-vllm/vllm-openai-cpu:latest}
+    command: ['--model','${HF_MODEL:-Qwen/Qwen3-4B}','--served-model-name','local-model','--dtype','${VLLM_DTYPE:-float32}','--max-model-len','${CONTEXT_SIZE:-4096}','--max-num-seqs','4','--host','0.0.0.0']
+    environment:
+      VLLM_CPU_KVCACHE_SPACE: '4'
+      OMP_NUM_THREADS: ${CPU_THREADS:-8}
+    volumes: [hf:/root/.cache/huggingface]
+    shm_size: 4gb
+volumes:
+  webui:
+  hf:
