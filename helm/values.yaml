@@ -1,0 +1,17 @@
+backend: llama
+secretName: llm-gateway
+modelPVC: llm-models
+webuiPVC: llm-webui
+cpuThreads: 8
+contextSize: 4096
+ggufFile: model.gguf
+hfModel: Qwen/Qwen3-4B
+vllmDtype: float32
+images:
+  llama: ghcr.io/ggml-org/llama.cpp:server
+  vllm: vllm/vllm-openai-cpu:latest
+  gateway: ghcr.io/berriai/litellm:main-stable
+  webui: ghcr.io/open-webui/open-webui:main
+resources:
+  requests: {cpu: '4', memory: 8Gi}
+  limits: {cpu: '8', memory: 24Gi}
