@@ -1,0 +1,9 @@
+model_list:
+  - model_name: local-llm
+    litellm_params:
+      model: openai/local-model
+      api_base: os.environ/BACKEND_URL
+      api_key: local-unused
+      timeout: 600
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
