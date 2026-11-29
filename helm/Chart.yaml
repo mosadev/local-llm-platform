@@ -1,0 +1,4 @@
+apiVersion: v2
+name: local-llm-platform
+version: 0.1.0
+type: application
