@@ -1,0 +1,105 @@
+{{- if not (has .Values.backend (list "llama" "vllm")) }}
+{{- fail "backend must be llama or vllm" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-gateway
+data:
+  config.yaml: |
+    model_list:
+      - model_name: local-llm
+        litellm_params:
+          model: openai/local-model
+          api_base: os.environ/BACKEND_URL
+          api_key: local-unused
+          timeout: 600
+    general_settings:
+      master_key: os.environ/LITELLM_MASTER_KEY
+{{- $root := . }}
+{{- range $component := list "engine" "gateway" "webui" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $root.Release.Name }}-{{ $component }}
+spec:
+  selector:
+    app: {{ $root.Release.Name }}-{{ $component }}
+  ports:
+    - port: {{ if eq $component "gateway" }}4000{{ else }}8080{{ end }}
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $root.Release.Name }}-{{ $component }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ $root.Release.Name }}-{{ $component }}
+  template:
+    metadata:
+      labels:
+        app: {{ $root.Release.Name }}-{{ $component }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: {{ $component }}
+          image: {{ if eq $component "engine" }}{{ index $root.Values.images $root.Values.backend }}{{ else }}{{ index $root.Values.images $component }}{{ end }}
+          ports:
+            - name: http
+              containerPort: {{ if eq $component "gateway" }}4000{{ else if and (eq $component "engine") (eq $root.Values.backend "vllm") }}8000{{ else }}8080{{ end }}
+          {{- if eq $component "engine" }}
+          {{- if eq $root.Values.backend "llama" }}
+          args: ["-m", {{ printf "/models/%s" $root.Values.ggufFile | quote }}, "--host", "0.0.0.0", "--port", "8080", "-ngl", "0", "-t", {{ $root.Values.cpuThreads | quote }}, "-c", {{ $root.Values.contextSize | quote }}, "--alias", "local-model"]
+          {{- else }}
+          args: ["--model", {{ $root.Values.hfModel | quote }}, "--served-model-name", "local-model", "--dtype", {{ $root.Values.vllmDtype | quote }}, "--max-model-len", {{ $root.Values.contextSize | quote }}, "--max-num-seqs", "4", "--host", "0.0.0.0"]
+          env:
+            - {name: HF_HOME, value: /models/hf}
+            - {name: VLLM_CPU_KVCACHE_SPACE, value: "4"}
+            - {name: OMP_NUM_THREADS, value: {{ $root.Values.cpuThreads | quote }}}
+          {{- end }}
+          resources: {{ toYaml $root.Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /models}
+            - {name: shm, mountPath: /dev/shm}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          {{- else }}
+          env:
+            - name: {{ if eq $component "gateway" }}LITELLM_MASTER_KEY{{ else }}OPENAI_API_KEY{{ end }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $root.Values.secretName }}
+                  key: master-key
+            {{- if eq $component "gateway" }}
+            - {name: BACKEND_URL, value: "http://{{ $root.Release.Name }}-engine:8080/v1"}
+          args: ["--config", "/app/config.yaml", "--port", "4000"]
+          volumeMounts:
+            - {name: config, mountPath: /app/config.yaml, subPath: config.yaml}
+            {{- else }}
+            - {name: OPENAI_API_BASE_URL, value: "http://{{ $root.Release.Name }}-gateway:4000/v1"}
+            - {name: ENABLE_OLLAMA_API, value: "false"}
+          volumeMounts:
+            - {name: data, mountPath: /app/backend/data}
+            {{- end }}
+          {{- end }}
+      volumes:
+        {{- if eq $component "gateway" }}
+        - name: config
+          configMap: {name: {{ $root.Release.Name }}-gateway}
+        {{- else }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ if eq $component "engine" }}{{ $root.Values.modelPVC }}{{ else }}{{ $root.Values.webuiPVC }}{{ end }}
+        {{- if eq $component "engine" }}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 4Gi}
+        {{- end }}
+        {{- end }}
+{{- end }}
